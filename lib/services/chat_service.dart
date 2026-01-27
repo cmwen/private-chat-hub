@@ -2,25 +2,27 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:private_chat_hub/models/comparison_conversation.dart';
 import 'package:private_chat_hub/models/conversation.dart';
+import 'package:private_chat_hub/models/llm_provider.dart';
 import 'package:private_chat_hub/models/message.dart';
 import 'package:private_chat_hub/models/queue_item.dart';
 import 'package:private_chat_hub/models/tool_models.dart' as app_tools;
 import 'package:private_chat_hub/ollama_toolkit/ollama_toolkit.dart';
 import 'package:private_chat_hub/services/connectivity_service.dart';
-import 'package:private_chat_hub/services/inference_config_service.dart';
+import 'package:private_chat_hub/services/llm_provider_service.dart';
 import 'package:private_chat_hub/services/llm_service.dart';
 import 'package:private_chat_hub/services/message_queue_service.dart';
 import 'package:private_chat_hub/services/notification_service.dart';
 import 'package:private_chat_hub/services/ollama_connection_manager.dart';
-import 'package:private_chat_hub/services/on_device_llm_service.dart';
 import 'package:private_chat_hub/services/storage_service.dart';
 import 'package:private_chat_hub/services/tool_executor_service.dart';
 import 'package:uuid/uuid.dart';
 
-/// Service for managing chat conversations and sending messages to Ollama using the toolkit.
+/// Service for managing chat conversations and sending messages to LLM providers.
 ///
-/// This is a clean rewrite that properly integrates with the ollama_toolkit.
-/// Now also supports hybrid mode with on-device inference via LiteRT-LM.
+/// Supports multiple provider types:
+/// - On-Device (LiteRT-LM): Private, offline inference
+/// - Ollama (LAN): Self-hosted server on local network
+/// - API Gateway: OpenAI-compatible APIs (LiteLLM, OpenRouter, etc.)
 class ChatService {
   final OllamaConnectionManager _ollamaManager;
   final StorageService _storage;
@@ -29,9 +31,8 @@ class ChatService {
   final OllamaConfigService _configService = OllamaConfigService();
   final NotificationService _notificationService = NotificationService();
 
-  // Hybrid inference mode support
-  InferenceConfigService? _inferenceConfigService;
-  OnDeviceLLMService? _onDeviceLLMService;
+  // Multi-provider support
+  LLMProviderService? _providerService;
 
   // Conversation update stream (for UI sync)
   final StreamController<Conversation> _conversationUpdatesController =
@@ -59,12 +60,10 @@ class ChatService {
     this._storage, {
     ToolExecutorService? toolExecutor,
     app_tools.ToolConfig? toolConfig,
-    InferenceConfigService? inferenceConfigService,
-    OnDeviceLLMService? onDeviceLLMService,
+    LLMProviderService? providerService,
   }) : _toolExecutor = toolExecutor,
        _toolConfig = toolConfig,
-       _inferenceConfigService = inferenceConfigService,
-       _onDeviceLLMService = onDeviceLLMService {
+       _providerService = providerService {
     // Initialize offline mode services
     _connectivityService = ConnectivityService(_ollamaManager);
     _queueService = MessageQueueService(_storage);
@@ -78,29 +77,19 @@ class ChatService {
     });
   }
 
-  /// Set the inference configuration service (for hybrid mode)
-  void setInferenceConfigService(InferenceConfigService service) {
-    _inferenceConfigService = service;
+  /// Set the LLM provider service (for multi-provider support)
+  void setProviderService(LLMProviderService service) {
+    _providerService = service;
   }
 
-  /// Set the on-device LLM service (for hybrid mode)
-  void setOnDeviceLLMService(OnDeviceLLMService service) {
-    _onDeviceLLMService = service;
-  }
+  /// Get active provider
+  LLMProviderConfig? get activeProvider =>
+      _providerService?.getActiveProvider();
 
-  /// Get current inference mode
-  InferenceMode get currentInferenceMode {
-    return _inferenceConfigService?.inferenceMode ?? InferenceMode.remote;
+  /// Check if a provider is available
+  Future<bool> isProviderAvailable() async {
+    return await _providerService?.isActiveProviderAvailable() ?? false;
   }
-
-  /// Check if on-device inference is available
-  Future<bool> isOnDeviceAvailable() async {
-    if (_onDeviceLLMService == null) return false;
-    return _onDeviceLLMService!.isAvailable();
-  }
-
-  /// Get the on-device LLM service
-  OnDeviceLLMService? get onDeviceLLMService => _onDeviceLLMService;
 
   void _log(String message) {
     _debugLog(message);
@@ -704,11 +693,11 @@ class ChatService {
   // CHAT GENERATION - SINGLE MODEL
   // ============================================================================
 
-  /// Sends a message and gets a streaming response from Ollama.
+  /// Sends a message and gets a streaming response from the active LLM provider.
   ///
   /// Returns a stream of updated conversations as the response streams in.
-  /// If offline, queues the message instead.
-  /// Supports hybrid mode: uses on-device inference when mode is set to onDevice.
+  /// If offline and provider supports queueing, queues the message instead.
+  /// Supports multi-provider architecture: OnDevice, Ollama, API Gateway.
   Stream<Conversation> sendMessage(String conversationId, String text) async* {
     await cancelMessageGeneration(conversationId);
 
@@ -717,13 +706,47 @@ class ChatService {
       throw Exception('Conversation not found');
     }
 
-    // Check inference mode - route to on-device if enabled
-    if (currentInferenceMode == InferenceMode.onDevice &&
-        _onDeviceLLMService != null) {
-      _log('Using on-device inference mode');
-      yield* _sendMessageOnDevice(conversationId, text);
+    // Get active provider and its service
+    final activeProvider = _providerService?.getActiveProvider();
+    final activeService = _providerService?.getActiveService();
+
+    // If provider service available, use it
+    if (_providerService != null &&
+        activeProvider != null &&
+        activeService != null) {
+      _log(
+        'Using provider: ${activeProvider.name} (${activeProvider.type.displayName})',
+      );
+
+      // Check if provider supports offline queueing
+      final supportsQueue = activeProvider.type.supportsOfflineQueue;
+
+      // If offline and provider supports queuing, queue the message
+      if (!isOnline && supportsQueue) {
+        _log('Offline mode: queueing message for ${activeProvider.name}');
+        final conversation = await queueMessage(conversationId, text);
+        yield conversation;
+        return;
+      }
+
+      // Check if provider is available
+      final isAvailable = await activeService.isAvailable();
+      if (!isAvailable) {
+        throw Exception('Provider ${activeProvider.name} is not available');
+      }
+
+      // Route to provider-specific implementation
+      yield* _sendMessageWithService(
+        conversationId,
+        text,
+        activeProvider,
+        activeService,
+      );
       return;
     }
+
+    // Fallback to Ollama for backward compatibility (if no provider service configured)
+    _log('No provider service configured, falling back to Ollama');
 
     // Check if not online (offline or Ollama unreachable) - queue the message instead
     if (!isOnline) {
@@ -774,24 +797,27 @@ class ChatService {
     }
   }
 
-  /// Sends a message using on-device inference via LiteRT-LM
-  Stream<Conversation> _sendMessageOnDevice(
+  /// Sends a message using the provided LLM service
+  ///
+  /// This unified method works with any LLMService implementation:
+  /// - OnDeviceLLMService (LiteRT-LM)
+  /// - OllamaLLMService (self-hosted)
+  /// - GatewayLLMService (OpenAI-compatible APIs)
+  Stream<Conversation> _sendMessageWithService(
     String conversationId,
     String text,
+    LLMProviderConfig provider,
+    LLMService service,
   ) async* {
     final initialConversation = getConversation(conversationId);
     if (initialConversation == null) {
       throw Exception('Conversation not found');
     }
 
-    // Check if on-device service is available
-    if (_onDeviceLLMService == null) {
-      throw Exception('On-device inference not configured');
-    }
-
-    final isAvailable = await _onDeviceLLMService!.isAvailable();
+    // Check if service is available
+    final isAvailable = await service.isAvailable();
     if (!isAvailable) {
-      throw Exception('On-device inference not available on this device');
+      throw Exception('${provider.name} is not available');
     }
 
     // Add user message
@@ -821,22 +847,21 @@ class ChatService {
     streamController.add(conversation);
     yield conversation;
 
-    // Get the on-device model to use
-    final onDeviceModelId =
-        _inferenceConfigService?.lastOnDeviceModel ?? 'gemma3-1b';
+    // Get the model to use (from conversation or provider's last used model)
+    final modelId = conversation.modelName;
 
     // Build conversation history (exclude the placeholder assistant message)
     final conversationHistory = conversation.messages
         .where((m) => m.id != assistantMessageId && !m.isError)
         .toList();
 
-    // Start on-device generation
+    // Start generation
     try {
       final buffer = StringBuffer();
 
-      await for (final token in _onDeviceLLMService!.generateResponse(
+      await for (final token in service.generateResponse(
         prompt: text,
-        modelId: onDeviceModelId,
+        modelId: modelId,
         conversationHistory: conversationHistory,
         systemPrompt: conversation.systemPrompt,
         temperature: conversation.parameters.temperature,
@@ -874,16 +899,18 @@ class ChatService {
       // Show notification
       await _showResponseCompleteNotification(conversation, buffer.toString());
 
-      // Update last used on-device model
-      await _inferenceConfigService?.setLastOnDeviceModel(onDeviceModelId);
+      // Update last used model for this provider
+      final updatedSettings = Map<String, dynamic>.from(provider.settings);
+      updatedSettings['lastModelUsed'] = modelId;
+      await _providerService?.updateProvider(provider.id, updatedSettings);
     } catch (e) {
-      _log('On-device generation error: $e');
+      _log('Generation error with ${provider.name}: $e');
       _handleError(
         conversationId,
         conversation,
         assistantMessageId,
         streamController,
-        'On-device inference error: ${e.toString()}',
+        'Error from ${provider.name}: ${e.toString()}',
       );
     }
 
@@ -1838,9 +1865,8 @@ class ChatService {
     _connectivityService.dispose();
     _queueService.dispose();
 
-    // Dispose on-device LLM service if present
-    _onDeviceLLMService?.dispose();
-    _inferenceConfigService?.dispose();
+    // Dispose provider service if present
+    _providerService?.dispose();
   }
 
   // ============================================================================

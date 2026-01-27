@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:private_chat_hub/models/comparison_conversation.dart';
 import 'package:private_chat_hub/models/conversation.dart';
+import 'package:private_chat_hub/models/llm_provider.dart';
 import 'package:private_chat_hub/ollama_toolkit/services/ollama_config_service.dart';
 import 'package:private_chat_hub/screens/chat_screen.dart';
 import 'package:private_chat_hub/screens/comparison_chat_screen.dart';
@@ -11,8 +12,11 @@ import 'package:private_chat_hub/screens/settings_screen.dart';
 import 'package:private_chat_hub/services/chat_service.dart';
 import 'package:private_chat_hub/services/connection_service.dart';
 import 'package:private_chat_hub/services/jina_search_service.dart';
+import 'package:private_chat_hub/services/llm_provider_service.dart';
 import 'package:private_chat_hub/services/notification_service.dart';
 import 'package:private_chat_hub/services/ollama_connection_manager.dart';
+import 'package:private_chat_hub/services/ollama_llm_service.dart';
+import 'package:private_chat_hub/services/on_device_llm_service.dart';
 import 'package:private_chat_hub/services/project_service.dart';
 import 'package:private_chat_hub/services/storage_service.dart';
 import 'package:private_chat_hub/services/tool_config_service.dart';
@@ -143,6 +147,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late final ConnectionService _connectionService;
   late final ChatService _chatService;
   late final ProjectService _projectService;
+  late final LLMProviderService _providerService;
 
   int _currentIndex = 0;
   Conversation? _selectedConversation;
@@ -152,6 +157,15 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _ollamaManager = OllamaConnectionManager();
     _connectionService = ConnectionService(widget.storageService);
+
+    // Initialize LLMProviderService
+    _providerService = LLMProviderService(widget.storageService);
+
+    // Migrate from legacy InferenceConfigService if needed
+    _migrateFromLegacyConfig();
+
+    // Initialize and register service instances for each provider
+    _initializeProviderServices();
 
     // Initialize tool executor with proper config from settings
     final toolConfig = widget.toolConfigService.getConfig();
@@ -179,6 +193,7 @@ class _HomeScreenState extends State<HomeScreen> {
       widget.storageService,
       toolExecutor: toolExecutor,
       toolConfig: toolConfig,
+      providerService: _providerService,
     );
     _projectService = ProjectService(widget.storageService);
 
@@ -187,6 +202,54 @@ class _HomeScreenState extends State<HomeScreen> {
 
     // Check if app was opened from a notification
     _checkNotificationLaunch();
+  }
+
+  /// Initialize provider services and register them
+  void _initializeProviderServices() {
+    final providers = _providerService.getProviders();
+
+    for (final provider in providers) {
+      switch (provider.type) {
+        case LLMProviderType.onDevice:
+          // Create and register on-device service
+          final onDeviceService = OnDeviceLLMService(widget.storageService);
+          _providerService.registerServiceInstance(
+            provider.id,
+            onDeviceService,
+          );
+          print('[HomeScreen] Registered OnDevice provider: ${provider.name}');
+          break;
+
+        case LLMProviderType.ollama:
+          // Create and register Ollama service
+          final ollamaService = OllamaLLMService(_ollamaManager);
+          _providerService.registerServiceInstance(provider.id, ollamaService);
+          print('[HomeScreen] Registered Ollama provider: ${provider.name}');
+          break;
+
+        case LLMProviderType.gateway:
+          // Gateway service will be registered dynamically when configured
+          print(
+            '[HomeScreen] Gateway provider configured: ${provider.name} (service registration pending)',
+          );
+          break;
+      }
+    }
+  }
+
+  /// Migrate from legacy InferenceConfigService to new provider system
+  Future<void> _migrateFromLegacyConfig() async {
+    try {
+      final migrated = await _providerService.migrateFromInferenceConfig();
+      if (migrated) {
+        print(
+          '[HomeScreen] Successfully migrated from legacy InferenceConfigService',
+        );
+      }
+    } catch (e) {
+      print('[HomeScreen] Migration error (non-fatal): $e');
+      // Non-fatal - app will continue with defaults
+    }
   }
 
   Future<void> _checkNotificationLaunch() async {
