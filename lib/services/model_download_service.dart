@@ -84,9 +84,8 @@ class ModelDownloadService {
   ModelDownloadService(
     this._storage, {
     http.Client? client,
-    String? huggingFaceToken,
-  }) : _client = client ?? http.Client(),
-       _huggingFaceToken = huggingFaceToken;
+    this._huggingFaceToken,
+  }) : _client = client ?? http.Client();
 
   /// Update the Hugging Face token
   void updateHuggingFaceToken(String? token) {

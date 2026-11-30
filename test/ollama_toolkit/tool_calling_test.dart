@@ -20,8 +20,8 @@ class MockTool implements Tool {
     required this.name,
     required this.description,
     required this.parameters,
-    required Future<String> Function(Map<String, dynamic> args) execute,
-  }) : _execute = execute;
+    required this._execute,
+  });
 
   @override
   Future<String> execute(Map<String, dynamic> args) => _execute(args);

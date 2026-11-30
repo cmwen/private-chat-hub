@@ -63,14 +63,11 @@ class ChatService {
   ChatService(
     this._ollamaManager,
     this._storage, {
-    ToolExecutorService? toolExecutor,
-    app_tools.ToolConfig? toolConfig,
-    InferenceConfigService? inferenceConfigService,
-    OnDeviceLLMService? onDeviceLLMService,
-  }) : _toolExecutor = toolExecutor,
-       _toolConfig = toolConfig,
-       _inferenceConfigService = inferenceConfigService,
-       _onDeviceLLMService = onDeviceLLMService {
+    this._toolExecutor,
+    this._toolConfig,
+    this._inferenceConfigService,
+    this._onDeviceLLMService,
+  }) {
     // Initialize offline mode services
     _connectivityService = ConnectivityService(_ollamaManager);
     _queueService = MessageQueueService(_storage);

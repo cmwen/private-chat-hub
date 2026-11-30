@@ -27,10 +27,7 @@ class OpenCodeLLMService implements LLMService {
   static const String _sessionMapKeyPrefix = 'opencode_session_map';
   String? _activeConnectionId;
 
-  OpenCodeLLMService(
-    this._connectionManager, {
-    OpenCodeModelVisibilityService? visibilityService,
-  }) : _visibilityService = visibilityService {
+  OpenCodeLLMService(this._connectionManager, {this._visibilityService}) {
     _loadSessionMap();
   }
 

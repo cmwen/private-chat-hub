@@ -33,11 +33,8 @@ class OnDeviceLLMService implements LLMService {
        _configService = configService;
 
   /// Create with existing ModelManager
-  OnDeviceLLMService.withManager(
-    this._modelManager, {
-    InferenceConfigService? configService,
-  }) : _platformChannel = LiteRTPlatformChannel(),
-       _configService = configService;
+  OnDeviceLLMService.withManager(this._modelManager, {this._configService})
+    : _platformChannel = LiteRTPlatformChannel();
 
   @override
   String? get currentModelId => _currentModelId;

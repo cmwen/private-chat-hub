@@ -65,8 +65,8 @@ Switch agents with **Tab** in the TUI. Use `@agent-name` to invoke subagents. Us
 
 ## Key Technologies
 
-- **Framework**: Flutter 3.10.1+
-- **Language**: Dart 3.10.1+
+- **Framework**: Flutter 3.44.9 for CI
+- **Language**: Dart 3.12.2 for CI
 - **Build System**: Java 17, Gradle 8.0+ with parallel builds and caching
 - **Platform**: Android
 - **Package Manager**: pub (pubspec.yaml)
