@@ -23,14 +23,11 @@ class UnifiedModelService {
   static const String _cachedRemoteModelsKey = 'cached_remote_models';
 
   UnifiedModelService({
-    OnDeviceLLMService? onDeviceLLMService,
-    LmStudioLLMService? lmStudioLLMService,
-    OpenCodeLLMService? openCodeLLMService,
-    OpenCodeModelVisibilityService? visibilityService,
-  }) : _onDeviceLLMService = onDeviceLLMService,
-       _lmStudioLLMService = lmStudioLLMService,
-       _openCodeLLMService = openCodeLLMService,
-       _visibilityService = visibilityService;
+    this._onDeviceLLMService,
+    this._lmStudioLLMService,
+    this._openCodeLLMService,
+    this._visibilityService,
+  });
 
   /// Prefix for local model names to avoid conflicts with Ollama models
   static const String localModelPrefix = 'local:';

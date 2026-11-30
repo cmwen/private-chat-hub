@@ -26,11 +26,10 @@ class ToolExecutorService {
   String? _currentProjectId;
 
   ToolExecutorService({
-    JinaSearchService? jinaService,
+    this._jinaService,
     this.config = const ToolConfig(),
-    ProjectService? projectService,
-  }) : _jinaService = jinaService,
-       _projectService = projectService;
+    this._projectService,
+  });
 
   /// Sets the project context for project-related tools.
   ///
